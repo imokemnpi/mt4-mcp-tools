@@ -1,0 +1,21 @@
+# Copy to config.local.toml; set FX_ANALYZER_CONFIG to its absolute path.
+# Empty bridge_root chooses the MT4 FILE_COMMON path from APPDATA on Windows.
+bridge_root = ''
+v2_db = 'data/fx-analyzer-v2.sqlite3'
+
+[[targets]]
+source_id = 'mt4-local'
+chart_id = 'chart-1'
+symbol = 'USDJPY'
+
+[analysis]
+enabled = false
+model = ''
+# Executable + args. JSON on stdin -> structured JSON on stdout. No shell is used.
+# This is an adapter you configure to call your chosen AI model.
+# Keep credentials in environment variables, never arguments or this file.
+command = []
+timeout_seconds = 120
+max_runs_per_day = 24
+max_tick_age_seconds = 300
+bars_per_timeframe = 50

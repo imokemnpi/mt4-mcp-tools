@@ -1,0 +1,11 @@
+.venv/
+.test-deps/
+test_deps/
+__pycache__/
+*.egg-info/
+.env
+config.local.toml
+data/*
+!data/.gitkeep
+logs/*
+!logs/.gitkeep

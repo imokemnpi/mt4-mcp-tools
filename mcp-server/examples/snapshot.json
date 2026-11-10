@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "source_id": "demo-mt4",
+  "event_id": "demo-0001",
+  "captured_at": "2026-11-09T10:05:02+09:00",
+  "symbol": "USDJPY",
+  "chart_id": "demo-chart-1",
+  "chart_timeframe": "M5",
+  "sma_applied_price": "close",
+  "bars": [
+    {"timeframe": "M5", "open_time": "2026-11-09T10:00:00+09:00", "is_closed": true, "open": 150.0, "high": 150.1, "low": 149.95, "close": 150.08, "sma21": 150.01, "sma75": 149.9},
+    {"timeframe": "H1", "open_time": "2026-11-09T10:00:00+09:00", "is_closed": false, "open": 150.0, "high": 150.1, "low": 149.95, "close": 150.08, "sma21": null, "sma75": null}
+  ],
+  "objects": [
+    {"name": "entry-1", "kind": "arrow", "description": "振り返り。1Hの上昇方向に5Mの21SMA反発で買う事例。架空データ。", "anchors": [{"time": "2026-11-09T10:00:00+09:00", "price": 149.94}], "direction": "buy", "entry_timeframe": "M5", "record_kind": "retrospective"},
+    {"name": "resistance-1", "kind": "horizontal_line", "description": "4Hの戻り高値。架空データ。", "anchors": [{"price": 150.5}]}
+  ]
+}

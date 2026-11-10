@@ -29,7 +29,7 @@ def get_server_status() -> dict:
         pass
     return {
         "status": "ok",
-        "version": "0.3.0",
+        "version": "0.4.0",
         "stage": "file_deltas",
         "file_service": heartbeat,
         "hourly_analysis": "disabled" if not cfg.hourly_enabled else "ready" if cfg.analysis_ready else "needs_configuration",

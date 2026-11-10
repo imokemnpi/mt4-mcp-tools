@@ -1,18 +1,20 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools==80.9.0", "wheel==0.45.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "fx-analyzer-mcp"
-version = "0.3.0"
+version = "0.4.0"
 description = "Local MCP foundation for MT4 trade analysis"
 requires-python = ">=3.11"
-dependencies = ["mcp>=2,<3"]
+dependencies = ["mcp==2.3.0", "uvicorn==0.54.0", "starlette==1.10.0", "cryptography==50.0.2"]
 
 [project.scripts]
 fx-analyzer-mcp = "fx_analyzer_mcp.server:main"
 fx-analyzer-receiver = "fx_analyzer_mcp.receiver:main"
 fx-analyzer-service = "fx_analyzer_mcp.service:main"
+fx-analyzer-lan = "fx_analyzer_mcp.lan:main"
+fx-analyzer-deploy = "fx_analyzer_mcp.deployment:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

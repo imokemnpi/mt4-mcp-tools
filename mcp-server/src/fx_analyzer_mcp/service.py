@@ -40,9 +40,12 @@ def singleton(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--once", action="store_true", help="collect files once; no model calls")
+    parser.add_argument("--config", type=Path, help="configuration file")
     parser.add_argument("--import-v1-outbox", type=Path, help="archive legacy v1 JSON files without deleting originals")
     parser.add_argument("--legacy-db", type=Path, default=None)
     args = parser.parse_args()
+    if args.config:
+        os.environ["FX_ANALYZER_CONFIG"] = str(args.config.resolve())
     if args.import_v1_outbox:
         if not args.import_v1_outbox.is_dir():
             parser.exit(1, "Legacy outbox directory does not exist.\n")

@@ -1,5 +1,9 @@
 # FX Analyzer v2
 
+**Windows別PCへの移行は [Windows移行ガイド](docs/windows-migration.md) と windows/Setup.ps1 を使用してください。**
+依存関係を固定し、Codexに依存しない専用環境とTLS付きLAN MCPを構成できます。
+下記のstart-service.ps1などは、現在のPCで使っている既存のローカル構成です。
+
 MT4から5分ごとの差分をファイルで回収し、相談時には更新要求を送る構成です。
 毎時分析ワーカーも用意しています。モデルと認証の接続は設定が必要です。
 

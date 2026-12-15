@@ -64,12 +64,15 @@ def create_app(network: Network):
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=True,
             allowed_hosts=allowed, allowed_origins=[f"https://{network.host}:{network.port}"]))
     # Wrapping the complete app preserves its lifespan (unlike mounting it).
-    return BearerAuth(app, token)
+    from .ea_endpoints import EaDispatch
+    return BearerAuth(EaDispatch(app), token)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True, type=Path)
+    parser.add_argument("--listen-all", action="store_true",
+        help="listen on all container interfaces while retaining the configured HTTPS host")
     args = parser.parse_args()
     os.environ["FX_ANALYZER_CONFIG"] = str(args.config.resolve())
     network = load_network(args.config)
@@ -78,7 +81,7 @@ def main():
             parser.error(f"missing LAN credential file: {path.name}; run Setup.ps1")
     from .service import singleton
     with singleton(args.config.resolve().parent / "mcp-lan.lock"):
-        uvicorn.run(create_app(network), host=network.host, port=network.port,
+        uvicorn.run(create_app(network), host="0.0.0.0" if args.listen_all else network.host, port=network.port,
             ssl_certfile=str(network.certificate), ssl_keyfile=str(network.private_key),
             access_log=False, log_level="warning")
 

@@ -1,0 +1,13 @@
+name: fx-analyzer
+title: FX Analyzer
+type: server
+image: fx-analyzer-toolkit:local
+description: Connects Docker MCP Toolkit to the existing authenticated FX Analyzer service.
+volumes:
+  - fx-analyzer_fx-runtime:/fx-runtime:ro
+allowHosts:
+  - 10.0.0.9:8766
+secrets:
+  - name: fx-analyzer.bearer_token
+    env: FX_MCP_TOKEN
+    example: existing_fx_analyzer_bearer_token

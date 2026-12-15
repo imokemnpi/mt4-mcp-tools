@@ -11,6 +11,7 @@ $fxTempBuild = Join-Path ([IO.Path]::GetTempPath()) ('fx-analyzer-build-' + [gui
 New-Item -ItemType Directory -Path $fxTempBuild | Out-Null
 $fxBuildSource = Join-Path $fxTempBuild 'FxAnalyzerCollector.mq4'
 Copy-Item -LiteralPath $fxSourcePath -Destination $fxBuildSource
+Copy-Item -Path (Join-Path $PSScriptRoot 'src\*.mqh') -Destination $fxTempBuild
 $fxArguments = '/compile:"' + $fxBuildSource + '" /log'
 $fxProcess = Start-Process -FilePath $fxEditorPath -ArgumentList $fxArguments -WindowStyle Hidden -PassThru
 if (-not $fxProcess.WaitForExit(30000)) {

@@ -1,0 +1,55 @@
+services:
+  fx-analyzer:
+    container_name: fx-analyzer
+    image: fx-analyzer-unified:local
+    build:
+      context: .
+      dockerfile: Dockerfile.unified
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 20s
+    environment:
+      FX_ANALYZER_CONFIG: /runtime/config.toml
+    ports:
+      - "${FX_BIND_IP:-127.0.0.1}:${FX_HOST_PORT:-18766}:8766"
+    networks:
+      codex-workflow:
+        aliases:
+          - fx-collector
+          - fx-market-data
+          - fx-codex-runner
+    volumes:
+      - fx-runtime:/runtime
+      - fx-data:/runtime/data
+      - codex-auth:/home/node/.codex
+      - fx-credentials:/credentials:ro
+      - type: bind
+        source: ${FX_BRIDGE}
+        target: /bridge
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${FX_PROMPTS}
+        target: /app/prompts
+        read_only: true
+        bind:
+          create_host_path: false
+
+volumes:
+  fx-runtime:
+    external: true
+    name: fx-analyzer_fx-runtime
+  fx-data:
+    external: true
+    name: fx-analyzer_fx-data
+  codex-auth:
+    external: true
+    name: fx-analyzer_codex-auth
+  fx-credentials:
+    external: true
+    name: fx-analyzer_credentials
+
+networks:
+  codex-workflow:
+    external: true
+    name: fx-codex-workflow

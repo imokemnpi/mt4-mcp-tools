@@ -65,7 +65,9 @@ TLS証明書、秘密鍵、接続トークンは移行せず、別PCで新しく
 - 配布ZIP内にmt4-ea/FxAnalyzerCollector.ex4がある場合、MT4のMQL4/Expertsへコピー。
 - EX4がない場合は、現在使っているEX4をコピーするか、mt4-ea/build.ps1でソースをコンパイルします。
 - EAのSourceId/ChartKeyを移行前と合わせ、ブローカーUTC時差と夏時間履歴を設定。
-- サービスは以下で起動・停止します。
+- `mcp-server/windows/FX-Analyzer-Control.cmd` をダブルクリックすると、起動・停止と稼働状況の確認ができます。セットアップで別の保存先を指定した場合は、PowerShellから `Control.ps1 -DataDir 'D:\FXAnalyzer'` を実行します。
+- 画面では、このPCでのMCPの待受とMT4収集サービスの状態を確認できます。画面を閉じても起動中のサービスは動き続けます。停止する場合は「停止」を押してください。
+- PowerShellから操作する場合は、以下を実行します。
 
 ```powershell
 .\Start.ps1

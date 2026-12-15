@@ -2,7 +2,7 @@ param(
     [string]$PythonPath = '',
     [string]$DataDir = (Join-Path $env:LOCALAPPDATA 'FXAnalyzer'),
     [string]$BridgeRoot = (Join-Path $env:APPDATA 'MetaQuotes\Terminal\Common\Files\FxAnalyzer'),
-    [string]$BindAddress = '127.0.0.1',
+    [string]$BindAddress = '10.0.0.9',
     [int]$Port = 8766,
     [string]$Symbol = 'GOLD#',
     [string]$SourceId = 'mt4-local',

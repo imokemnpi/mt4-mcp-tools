@@ -5,6 +5,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import re
 import secrets
 import shutil
 import sqlite3
@@ -87,7 +88,7 @@ token_file = "secrets/mcp-token.txt"
 enabled = false
 model = ""
 command = []
-timeout_seconds = 120
+timeout_seconds = 180
 max_runs_per_day = 24
 max_tick_age_seconds = 300
 bars_per_timeframe = 50
@@ -115,21 +116,52 @@ def backup(database: Path, output: Path):
         raise
 
 
-def restore(source: Path, config_path: Path):
-    data = tomllib.loads(config_path.read_text(encoding="utf-8-sig"))
-    target = Path(data["v2_db"])
-    if not target.is_absolute():
-        target = config_path.resolve().parent / target
-    from .service import singleton
-    # Refuse active collectors/LAN endpoints and never overwrite an existing DB.
-    with singleton(Path(data["bridge_root"]) / "service.lock"), singleton(config_path.resolve().parent / "mcp-lan.lock"):
-        backup(source, target)
-        # Provider calls interrupted on the old machine must not be retried as fresh.
-        with closing(sqlite3.connect(target)) as conn, conn:
-            conn.execute("UPDATE refresh_requests SET status='timeout' WHERE status='pending'")
-            conn.execute("UPDATE analysis_jobs SET status='failed',error='restored_from_backup' WHERE status IN ('scheduled','refreshing','ready','running')")
-    return target
+def backup_config(cfg, output: Path):
+    from .analysis_store import ANALYSIS_SCHEMA
+    # Snapshot analysis first so its chart event references exist in the later chart snapshot.
+    with tempfile.TemporaryDirectory() as folder:
+        analysis = Path(folder) / "analysis.sqlite3"
+        if cfg.analysis_database.is_file():
+            backup(cfg.analysis_database, analysis)
+        backup(cfg.database, output)
+        try:
+            if analysis.is_file():
+                with closing(sqlite3.connect(output)) as conn, conn:
+                    conn.execute(ANALYSIS_SCHEMA)
+                    conn.execute("ATTACH DATABASE ? AS saved_analysis", (str(analysis),))
+                    conn.execute("INSERT OR REPLACE INTO main.analysis_jobs SELECT * FROM saved_analysis.analysis_jobs")
+        except Exception:
+            output.unlink(missing_ok=True)
+            raise
 
+
+def reset_restored_jobs(cfg):
+    from .analysis_store import AnalysisStore
+    analysis = AnalysisStore(cfg.analysis_database)
+    analysis.migrate(cfg.database)
+    with closing(sqlite3.connect(cfg.database)) as conn, conn:
+        conn.execute("UPDATE refresh_requests SET status='timeout' WHERE status='pending'")
+    with analysis.connection() as conn:
+        conn.execute("UPDATE analysis_jobs SET status='failed',error='restored_from_backup' WHERE status IN ('scheduled','refreshing','ready','running')")
+
+
+def restore(source: Path, config_path: Path):
+    os.environ["FX_ANALYZER_CONFIG"] = str(config_path.resolve())
+    from .bridge import load_config
+    from .service import singleton
+    cfg = load_config()
+    # Refuse active collectors/LAN endpoints and never overwrite an existing DB.
+    with singleton(cfg.bridge_root / "service.lock"), singleton(config_path.resolve().parent / "mcp-lan.lock"):
+        if cfg.analysis_database.exists():
+            raise FileExistsError("restore destination analysis database exists")
+        backup(source, cfg.database)
+        try:
+            reset_restored_jobs(cfg)
+        except Exception:
+            cfg.database.unlink(missing_ok=True)
+            cfg.analysis_database.unlink(missing_ok=True)
+            raise
+    return cfg.database
 
 def export_state(config_path: Path, output: Path):
     os.environ["FX_ANALYZER_CONFIG"] = str(config_path.resolve())
@@ -140,6 +172,13 @@ def export_state(config_path: Path, output: Path):
     # A migration snapshot must not race EA counter/outbox writes.
     with ExitStack() as locks, tempfile.TemporaryDirectory() as folder:
         locks.enter_context(singleton(cfg.bridge_root / "service.lock"))
+        from .knowledge import KnowledgeStore
+        knowledge = KnowledgeStore.from_config(cfg)
+        if knowledge.root.exists():
+            locks.enter_context(singleton(knowledge.root / "write.lock"))
+            for path in knowledge.root.rglob("*.md"):
+                if not path.is_symlink():
+                    entries["knowledge/" + path.relative_to(knowledge.root).as_posix()] = path
         for directory in cfg.bridge_root.glob("*/*"):
             if not directory.is_dir():
                 continue
@@ -150,7 +189,7 @@ def export_state(config_path: Path, output: Path):
                 if path.is_file() and not path.is_symlink():
                     entries["bridge/" + path.relative_to(cfg.bridge_root).as_posix()] = path
         snapshot = Path(folder) / "market.sqlite3"
-        backup(cfg.database, snapshot)
+        backup_config(cfg, snapshot)
         import struct
         with closing(sqlite3.connect(snapshot)) as conn:
             for source, chart, maximum in conn.execute("SELECT source_id,chart_id,MAX(event_sequence) FROM events GROUP BY source_id,chart_id"):
@@ -171,7 +210,9 @@ def import_state(config_path: Path, source: Path):
     from .bridge import load_config
     from .service import singleton
     cfg = load_config()
-    with singleton(cfg.bridge_root / "service.lock"), singleton(config_path.resolve().parent / "mcp-lan.lock"), tempfile.TemporaryDirectory() as folder, zipfile.ZipFile(source) as archive:
+    from .knowledge import KnowledgeStore, ID, FOLDERS
+    knowledge = KnowledgeStore.from_config(cfg)
+    with singleton(cfg.bridge_root / "service.lock"), singleton(config_path.resolve().parent / "mcp-lan.lock"), singleton(knowledge.root / "write.lock"), tempfile.TemporaryDirectory() as folder, zipfile.ZipFile(source) as archive:
         manifest = json.loads(archive.read("state-manifest.json"))
         if not isinstance(manifest, dict) or "market.sqlite3" not in manifest:
             raise ValueError("invalid migration archive")
@@ -181,6 +222,14 @@ def import_state(config_path: Path, source: Path):
             parts = name.split("/")
             if name == "market.sqlite3":
                 destination = cfg.database
+            elif parts[0] == "knowledge":
+                if len(parts) == 4 and parts[1] == "history" and ID.fullmatch(parts[2]) and re.fullmatch(r"v[0-9]{6}\.md", parts[3]):
+                    pass
+                elif len(parts) == 3 and parts[1] in FOLDERS.values() and parts[2].endswith(".md") and ID.fullmatch(parts[2][:-3]):
+                    pass
+                else:
+                    raise ValueError("unexpected knowledge archive path")
+                destination = knowledge.root.joinpath(*parts[1:])
             else:
                 if len(parts) not in (4, 5) or parts[0] != "bridge":
                     raise ValueError("unexpected archive path")
@@ -201,6 +250,8 @@ def import_state(config_path: Path, source: Path):
             if hasher.hexdigest() != digest:
                 raise ValueError("migration archive checksum mismatch")
             staged[name], destinations[name] = temp, destination
+        if cfg.analysis_database.exists():
+            raise FileExistsError("restore destination analysis database exists")
         # Validate DB before making any changes on the destination.
         with closing(sqlite3.connect(staged["market.sqlite3"].as_uri() + "?mode=ro", uri=True)) as conn:
             if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
@@ -219,9 +270,8 @@ def import_state(config_path: Path, source: Path):
                     with path.open("xb") as dst, staged[name].open("rb") as src:
                         created.append(path)
                         shutil.copyfileobj(src, dst)
-                with closing(sqlite3.connect(cfg.database)) as conn, conn:
-                    conn.execute("UPDATE refresh_requests SET status='timeout' WHERE status='pending'")
-                    conn.execute("UPDATE analysis_jobs SET status='failed',error='restored_from_backup' WHERE status IN ('scheduled','refreshing','ready','running')")
+                created.append(cfg.analysis_database)
+                reset_restored_jobs(cfg)
             except Exception:
                 for path in created:
                     path.unlink(missing_ok=True)
@@ -234,10 +284,10 @@ def bundle(root: Path, output: Path, ea_binary: Path | None = None):
     if output.exists():
         raise FileExistsError("bundle already exists")
     files = {}
-    for pattern in ("mcp-server/src/**/*.py", "mcp-server/windows/*.ps1", "mcp-server/tests/*.py", "mt4-ea/src/*.mq4"):
+    for pattern in ("mcp-server/src/**/*.py", "mcp-server/windows/*.ps1", "mcp-server/windows/*.cmd", "mcp-server/windows/*.vbs", "mcp-server/tests/*.py", "mt4-ea/src/*.mq4", "mt4-ea/src/*.mqh"):
         for path in root.glob(pattern):
             files[path.relative_to(root).as_posix()] = path
-    for relative in ("mcp-server/pyproject.toml", "mcp-server/requirements-windows.lock.txt", "mcp-server/docs/windows-migration.md", "mt4-ea/build.ps1"):
+    for relative in ("mcp-server/pyproject.toml", "mcp-server/requirements-windows.lock.txt", "mcp-server/docs/windows-migration.md", "mcp-server/docs/knowledge.md", "mcp-server/docs/drawing-sync.md", "mt4-ea/build.ps1"):
         path = root / relative
         if not path.is_file():
             raise FileNotFoundError(relative)
@@ -292,12 +342,12 @@ def main():
     if args.action == "configure":
         print(configure(args.runtime, args.bridge, args.host, args.symbol, args.source, args.chart, args.port))
     elif args.action == "backup":
-        database = args.database
         if args.config:
             os.environ["FX_ANALYZER_CONFIG"] = str(args.config.resolve())
             from .bridge import load_config
-            database = load_config().database
-        backup(database, args.output)
+            backup_config(load_config(), args.output)
+        else:
+            backup(args.database, args.output)
         print("SQLite backup verified")
     elif args.action == "restore":
         print(restore(args.database, args.config))

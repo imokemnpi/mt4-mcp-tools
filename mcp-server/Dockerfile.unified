@@ -1,0 +1,21 @@
+FROM node:22-bookworm-slim AS codex-runtime
+RUN npm install --global @openai/codex \
+    && mkdir -p /home/node/.codex \
+    && chown node:node /home/node/.codex
+WORKDIR /app
+
+FROM python:3.12-slim
+RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=codex-runtime /usr/local/bin/node /usr/local/bin/node
+COPY --from=codex-runtime /usr/local/lib/node_modules/@openai /usr/local/lib/node_modules/@openai
+RUN ln -s ../lib/node_modules/@openai/codex/bin/codex.js /usr/local/bin/codex \
+    && useradd --uid 1000 --create-home node
+WORKDIR /app
+COPY pyproject.toml ./
+COPY src/fx_analyzer_mcp ./src/fx_analyzer_mcp
+RUN pip install --no-cache-dir .
+COPY n8n/codex/runner.mjs n8n/market-data/market_data.py ./
+COPY deployment/unified/ ./
+ENV PYTHONUNBUFFERED=1
+CMD ["python", "/app/supervise.py"]

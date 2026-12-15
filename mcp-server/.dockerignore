@@ -1,0 +1,13 @@
+**
+!pyproject.toml
+!src/
+!src/fx_analyzer_mcp/
+!src/fx_analyzer_mcp/*.py
+!n8n/
+!n8n/codex/
+!n8n/codex/runner.mjs
+!n8n/market-data/
+!n8n/market-data/market_data.py
+!deployment/
+!deployment/unified/
+!deployment/unified/*.py

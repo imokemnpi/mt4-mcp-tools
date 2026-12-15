@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .deltas import EventStore, MissingBase, decode_event, now_utc, safe_key
+from .analysis_store import AnalysisStore
 from .storage import MAX_BYTES, SnapshotConflict, ValidationError
 
 PROJECT = Path(__file__).resolve().parents[2]
@@ -23,10 +24,32 @@ class Config:
     targets: list[dict] = field(default_factory=list)
     model: str = ""
     analysis_command: list[str] = field(default_factory=list)
-    model_timeout_seconds: int = 120
+    model_timeout_seconds: int = 180
     max_runs_per_day: int = 24
     max_tick_age_seconds: int = 300
     bars_per_timeframe: int = 50
+    knowledge_root: Path | None = None
+    chart_legend_path: Path | None = None
+    review_output_dir: Path | None = None
+    analysis_db: Path | None = None
+
+    @property
+    def analysis_database(self) -> Path:
+        path = self.analysis_db if self.analysis_db is not None else self.database.with_name(
+            self.database.stem + "-analysis.sqlite3")
+        if path.resolve() == self.database.resolve() or (
+            path.exists() and self.database.exists() and path.samefile(self.database)
+        ):
+            raise ValueError("chart and analysis databases must use different files")
+        return path
+
+    @property
+    def hourly_active(self) -> bool:
+        try:
+            override = (self.bridge_root / "hourly-analysis.txt").read_text(encoding="ascii").strip()
+        except (OSError, UnicodeError):
+            return self.hourly_enabled
+        return {"on": True, "off": False}.get(override, self.hourly_enabled)
 
     @property
     def analysis_ready(self) -> bool:
@@ -50,9 +73,13 @@ def load_config() -> Config:
     cfg = Config(
         bridge_root=configured_path("bridge_root", default_bridge),
         database=configured_path("v2_db", PROJECT / "data/fx-analyzer-v2.sqlite3"),
+        knowledge_root=configured_path("knowledge_root", data.get("knowledge_root")) if data.get("knowledge_root") or os.environ.get("FX_ANALYZER_KNOWLEDGE_ROOT") else None,
         hourly_enabled=analysis.get("enabled", False), targets=data.get("targets", []),
+        chart_legend_path=base / 'chart-legend.md',
+        review_output_dir=configured_path('review_output_dir', Path.home() / 'Downloads'),
+        analysis_db=configured_path("analysis_db", None) if data.get("analysis_db") or os.environ.get("FX_ANALYZER_ANALYSIS_DB") else None,
         model=analysis.get("model", ""), analysis_command=analysis.get("command", []),
-        model_timeout_seconds=analysis.get("timeout_seconds", 120), max_runs_per_day=analysis.get("max_runs_per_day", 24),
+        model_timeout_seconds=analysis.get("timeout_seconds", 180), max_runs_per_day=analysis.get("max_runs_per_day", 24),
         max_tick_age_seconds=analysis.get("max_tick_age_seconds", 300), bars_per_timeframe=analysis.get("bars_per_timeframe", 50),
     )
     if type(cfg.hourly_enabled) is not bool or not isinstance(cfg.model, str) or not isinstance(cfg.analysis_command, list) or not all(isinstance(s, str) and s for s in cfg.analysis_command):
@@ -94,6 +121,7 @@ class FileBridge:
     def __init__(self, config: Config):
         self.config = config
         self.store = EventStore(config.database)
+        self.analysis_store = AnalysisStore(config.analysis_database)
         self.scan_cursor = ""
         self.batch_limit = 500
 
@@ -113,7 +141,8 @@ class FileBridge:
         path = self.chart_folder(request["source_id"], request["chart_id"]) / "requests" / (safe_key(request["id"]) + ".req")
         atomic_write(path, body)
 
-    def recover_requests(self) -> None:
+    def recover_requests(self) -> bool:
+        pending = False
         with self.store.connection() as conn:
             rows = conn.execute("SELECT * FROM refresh_requests WHERE status='pending'").fetchall()
             for row in rows:
@@ -122,8 +151,11 @@ class FileBridge:
                 if row["expires_at"] < now_utc():
                     conn.execute("UPDATE refresh_requests SET status='timeout' WHERE id=?", (row["id"],))
                     path.unlink(missing_ok=True)
-                elif not path.exists():
-                    self.publish_request(request)
+                else:
+                    pending = True
+                    if not path.exists():
+                        self.publish_request(request)
+        return pending
 
     def collect_once(self) -> dict:
         counts = {"applied": 0, "duplicate": 0, "superseded": 0, "waiting": 0, "rejected": 0}

@@ -27,7 +27,7 @@ observation_status = {connected: bool, history_complete: bool, last_tick_at: ISO
 ```
 
 足・オブジェクトの各要素はmt4-data-contract.mdのv1の形と同じです。
-bars_upsertは最大3000、objects_upsertとobjects_deleteは各最大1000、request_idsは最大32。
+bars_upsertは最大3500、objects_upsertとobjects_deleteは各最大1000、request_idsは最大32。
 deltaは変更ゼロでも空配列で送れます。baselineは足が必要で、previous_event_id=nullです。
 baselineのオブジェクト集合は全体像、deltaは明示的な追加/変更/削除です。
 deltaは現在headと同じstream_id・設定でprevious_event_idが一致している必要があります。

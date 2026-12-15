@@ -120,12 +120,6 @@ CREATE TABLE IF NOT EXISTS refresh_requests (
  id TEXT PRIMARY KEY, source_id TEXT NOT NULL, chart_id TEXT NOT NULL, symbol TEXT NOT NULL,
  issued_at TEXT NOT NULL, expires_at TEXT NOT NULL, mode TEXT NOT NULL,
  status TEXT NOT NULL, completed_event INTEGER, error TEXT);
-CREATE TABLE IF NOT EXISTS analysis_jobs (
- id TEXT PRIMARY KEY, source_id TEXT NOT NULL, chart_id TEXT NOT NULL, symbol TEXT NOT NULL,
- slot TEXT NOT NULL, config_version TEXT NOT NULL, status TEXT NOT NULL, request_id TEXT,
- created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT, input TEXT, result TEXT,
- model TEXT, error TEXT, fingerprint TEXT, attempts INTEGER NOT NULL DEFAULT 0,
- UNIQUE(source_id,chart_id,symbol,slot,config_version));
 """
 
 
@@ -205,11 +199,20 @@ class EventStore:
             (*scope, kind, key, pk, birth, encoded))
 
     def context(self, source: str, chart: str, symbol: str, limit: int = 50, event_pk: int | None = None, as_of: str | None = None) -> dict:
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ValidationError("bars_per_timeframe must be 1..200")
+        return self._context(source, chart, symbol, limit, event_pk, as_of)
+
+    def review_context(self, source: str, chart: str, symbol: str, *, event_pk: int) -> dict:
+        return self._context(source, chart, symbol, 1440, event_pk, None)
+
+    def analysis_context(self, source: str, chart: str, symbol: str, limits: dict[str, int]) -> dict:
+        return self._context(source, chart, symbol, limits, None, None)
+
+    def _context(self, source, chart, symbol, limit, event_pk, as_of):
         safe_key(source)
         safe_key(chart)
         text(symbol, "symbol")
-        if type(limit) is not int or not 1 <= limit <= 200:
-            raise ValidationError("bars_per_timeframe must be 1..200")
         if not self.path.exists():
             return {"status": "no_data"}
         with self.connection() as conn:
@@ -240,9 +243,12 @@ class EventStore:
                     bars.setdefault(value["timeframe"], []).append(value)
                 else:
                     objects.append({"object_ref": f"{source}/{chart}/{row['birth_event']}/{row['entity_key']}", **value})
-            for entries in bars.values():
+            for frame, entries in bars.items():
                 entries.sort(key=lambda b: utc_timestamp(b["open_time"]), reverse=True)
-                del entries[limit:]
+                cutoff = limit.get(frame, 0) if isinstance(limit, dict) else limit
+                del entries[cutoff:]
+            if isinstance(limit, dict):
+                bars = {frame: entries for frame, entries in bars.items() if frame in limit}
             objects.sort(key=lambda o: o["name"])
             content = {"bars": bars, "objects": objects, "settings_version": observation["settings_version"]}
             return {
@@ -253,7 +259,7 @@ class EventStore:
                 "fingerprint": hashlib.sha256(canonical(content).encode("utf-8")).hexdigest(),
             }
 
-    def create_request(self, source: str, chart: str, symbol: str, mode: str = "delta", ttl: int = 15) -> dict:
+    def create_request(self, source: str, chart: str, symbol: str, mode: str = "delta", ttl: int = 30) -> dict:
         safe_key(source)
         safe_key(chart)
         text(symbol, "symbol")

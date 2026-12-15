@@ -1,0 +1,2 @@
+# Compatibility with the previous Compose command. All FX services are in compose.yaml.
+services: {}

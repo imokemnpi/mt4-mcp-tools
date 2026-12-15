@@ -9,7 +9,9 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-TIMEFRAMES = ("M5", "M15", "H1", "H4", "D1", "W1")
+LEGACY_TIMEFRAMES = ("M5", "M15", "H1", "H4", "D1", "W1")
+TIMEFRAMES = ("M1", *LEGACY_TIMEFRAMES)
+MAX_BARS = 500 * len(TIMEFRAMES)
 MAX_BYTES = 2 * 1024 * 1024
 DEFAULT_DB = Path(__file__).resolve().parents[2] / "data" / "fx-analyzer.sqlite3"
 
@@ -74,8 +76,9 @@ def validate_snapshot(payload: object, *, allow_empty_bars: bool = False) -> str
     if payload["sma_applied_price"] not in ("close", "open", "high", "low", "median", "typical", "weighted"):
         raise ValidationError("unsupported sma_applied_price")
     bars, objects = payload["bars"], payload["objects"]
-    if not isinstance(bars, list) or not (0 if allow_empty_bars else 1) <= len(bars) <= 3000:
-        raise ValidationError("bars must contain 1..3000 entries")
+    min_bars = 0 if allow_empty_bars else 1
+    if not isinstance(bars, list) or not min_bars <= len(bars) <= MAX_BARS:
+        raise ValidationError(f"bars must contain {min_bars}..{MAX_BARS} entries")
     if not isinstance(objects, list) or len(objects) > 1000:
         raise ValidationError("objects must contain at most 1000 entries")
     seen_bars = set()

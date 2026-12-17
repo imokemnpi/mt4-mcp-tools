@@ -1,6 +1,6 @@
 #property strict
-#property version "1.304"
-#property description "Saves local chart drawings, sends them to the Sub PC and shows the AI direction panel (Claude and Codex rows)."
+#property version "1.305"
+#property description "Saves local chart drawings, sends them to the Sub PC and shows Claude's direction panel."
 
 #include "FxDrawingTypes.mqh"
 
@@ -456,14 +456,13 @@ bool WriteForecast(const string row)
 bool PullForecast()
 {
    string reply;
-   // rows=2: Claude's row, then Codex's ("-" when one has none).
-   int status = SubPcRequest("GET", "/ea/forecast?rows=2&symbol=" + UrlEncode(Symbol()), "", reply);
+   int status = SubPcRequest("GET", "/ea/forecast?symbol=" + UrlEncode(Symbol()), "", reply);
    NextForecastAt = GetTickCount() + (uint)MathMax(30, InpForecastPollSeconds) * 1000;
    if(status == 204) return true; // No current direction; the panel clears itself when the old one expires.
    if(status != 200) return false;
    StringTrimRight(reply);
    StringReplace(reply, "\r", "");
-   StringReplace(reply, "\n", "\r\n"); // one line per AI in the local file, read line by line by the panel
+   StringReplace(reply, "\n", "\r\n");
    if(StringLen(reply) > 0 && StringLen(reply) <= 2048) WriteForecast(reply);
    return true;
 }

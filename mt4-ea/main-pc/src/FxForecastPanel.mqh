@@ -1,6 +1,6 @@
-// Two-row AI direction panel: Claude's six-hour forecast on top, Codex's below (v1.303: one see-through picture).
-// The local file holds two lines in the forecast.tsv format, Claude first; "-" (or anything invalid,
-// expired or missing) shows that row as "-". A file from v1.201 (one line) shows Codex as "-".
+// Claude's six-hour direction panel (v1.303: one see-through picture; v1.305: Claude only, no name column).
+// Top: the timeframes. Below: their arrows. The local file holds one line in the forecast.tsv format; the panel
+// is hidden when it is invalid, expired or missing. A file from v1.304 (two lines) starts with Claude's.
 // The panel is one picture (a bitmap label with an alpha channel), so its cell backgrounds and borders can be
 // see-through (InpForecastTransparency 0 = opaque ... 100 = no background). Arrows and text stay opaque.
 const string FxForecastPrefix = "__FX_AI_FORECAST_";
@@ -8,7 +8,7 @@ const string FxForecastName = "__FX_AI_FORECAST_panel";
 // MT4 names a resource after the program file, so every chart running this EA would share one "::name"
 // picture: redrawing one chart (e.g. a timeframe switch) would repaint the panel on all of them. One per chart.
 string FxForecastResource() { return "::FxForecastPanel_" + IntegerToString(ChartID()); }
-const int FxForecastColumns = 3, FxForecastRows = 3;
+const int FxForecastColumns = 2, FxForecastRows = 2;
 string FxForecastShown = "";
 uint FxForecastPixels[];
 
@@ -112,20 +112,16 @@ string FxForecastDirection(string &row[], int count, bool valid, FxForecastTimef
 
 void FxUpdateForecast(string path)
 {
-   string lines[2] = {"", ""};
+   string line = "";
    int file = FileOpen(path, FILE_READ | FILE_TXT | FILE_ANSI | FILE_COMMON | FILE_SHARE_READ | FILE_SHARE_WRITE, 0, CP_UTF8);
    if(file != INVALID_HANDLE)
    {
-      if(FileSize(file) <= 2048)
-         for(int i = 0; i < 2 && !FileIsEnding(file); i++)
-            lines[i] = FileReadString(file);
+      if(FileSize(file) <= 2048 && !FileIsEnding(file)) line = FileReadString(file);
       FileClose(file);
    }
-   string claude[], codex[];
-   int claudeCount = 0, codexCount = 0;
-   bool claudeValid = FxForecastRow(lines[0], claude, claudeCount);
-   bool codexValid = FxForecastRow(lines[1], codex, codexCount);
-   if(!claudeValid && !codexValid)
+   string claude[];
+   int count = 0;
+   if(!FxForecastRow(line, claude, count))
    {
       if(FxForecastShown != "")
       {
@@ -135,9 +131,8 @@ void FxUpdateForecast(string path)
       return;
    }
 
-   // What is on screen; an expired row changes it, so the panel redraws that row as "-".
    FxForecastTimeframe left = FxChartForecastFrame();
-   string shown = IntegerToString((int)left) + "\n" + (claudeValid ? lines[0] : "-") + "\n" + (codexValid ? lines[1] : "-");
+   string shown = IntegerToString((int)left) + "\n" + line;
    if(shown == FxForecastShown && ObjectFind(0, FxForecastName) >= 0) return;
 
    string leftFrame = FxForecastFrameName(left), rightFrame = FxForecastFrameName(InpForecastRight);
@@ -148,15 +143,10 @@ void FxUpdateForecast(string path)
    if(ok)
    {
       ArrayInitialize(FxForecastPixels, 0);
-      FxPaintCell(0, 0, "AI", clrWhite, InpForecastHeaderSize, InpForecastHeaderFont, alpha);
-      FxPaintCell(1, 0, leftFrame, clrWhite, InpForecastHeaderSize, InpForecastHeaderFont, alpha);
-      FxPaintCell(2, 0, rightFrame, clrWhite, InpForecastHeaderSize, InpForecastHeaderFont, alpha);
-      FxPaintCell(0, 1, "Cl", C'230,140,100', InpForecastHeaderSize, InpForecastHeaderFont, alpha);
-      FxPaintArrow(1, 1, FxForecastDirection(claude, claudeCount, claudeValid, left), alpha);
-      FxPaintArrow(2, 1, FxForecastDirection(claude, claudeCount, claudeValid, InpForecastRight), alpha);
-      FxPaintCell(0, 2, "Cx", C'120,200,170', InpForecastHeaderSize, InpForecastHeaderFont, alpha);
-      FxPaintArrow(1, 2, FxForecastDirection(codex, codexCount, codexValid, left), alpha);
-      FxPaintArrow(2, 2, FxForecastDirection(codex, codexCount, codexValid, InpForecastRight), alpha);
+      FxPaintCell(0, 0, leftFrame, clrWhite, InpForecastHeaderSize, InpForecastHeaderFont, alpha);
+      FxPaintCell(1, 0, rightFrame, clrWhite, InpForecastHeaderSize, InpForecastHeaderFont, alpha);
+      FxPaintArrow(0, 1, FxForecastDirection(claude, count, true, left), alpha);
+      FxPaintArrow(1, 1, FxForecastDirection(claude, count, true, InpForecastRight), alpha);
       ObjectsDeleteAll(0, FxForecastPrefix, 0, OBJ_BUTTON); // the cells of v1.302 and earlier
       ok = ResourceCreate(FxForecastResource(), FxForecastPixels, width, height, 0, 0, width, COLOR_FORMAT_ARGB_NORMALIZE)
          && (ObjectFind(0, FxForecastName) >= 0 || ObjectCreate(0, FxForecastName, OBJ_BITMAP_LABEL, 0, 0, 0))

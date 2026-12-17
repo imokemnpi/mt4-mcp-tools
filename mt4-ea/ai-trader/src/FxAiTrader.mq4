@@ -1,16 +1,17 @@
 #property strict
-#property version "1.003"
+#property version "1.004"
 #property description "Places the FX Analyzer AI traders' orders on a DEMO account (Claude = magic 2601, Codex = 2602)."
 
 // Runs on one chart of a second MT4 logged in to a demo account (2026-12-06). It talks to the FX Analyzer
 // container only through files in Common\Files\FxAnalyzer\trade (the same junction as the collector):
-//   commands\*.txt  -> one tab-separated line from the server (place / cancel / close); v1.002: not .cmd, which MT4 refuses (error 5002)
+//   commands\*.txt  -> one tab-separated line from the server (place / cancel / close / modify); v1.002: not .cmd, which MT4 refuses (error 5002)
 //   receipts\*.txt  <- "ok\t<ticket>" | "error\t<code>\t<text>" | "gone"
 //   report.tsv      <- account, quotes and every order of the AI magics (live and recent history), times in UTC
 // Safety: nothing is sent unless the account is a demo account; only orders with the allowed magic numbers are
 // touched; commands older than InpMaxCommandAgeSeconds are refused; lots are capped by InpMaxLots.
 // v1.003 (2026-12-06): refuses a limit/stop whose price has been passed (price_passed); orders carry MT4's own expiry;
 // own weekend clean-up before Saturday 05:00 JST. Both are safety nets for when the server is down.
+// v1.004 (2026-12-17): "modify" moves the stop of an open position, only to the side where less is lost. The target never changes.
 
 input string InpFolder = "FxAnalyzer\\trade";
 input string InpMagics = "2601,2602";              // Claude, Codex
@@ -23,6 +24,8 @@ input int InpSlippagePoints = 50;
 input double InpMaxLots = 5.0;
 input int InpWeekendMinutes = 7; // own weekend clean-up this many minutes before Sat 05:00 JST (server: 10)
 
+// MT4 once saved the text inputs of this EA as empty when it was closed (2026-12-17). Empty therefore means the default.
+string Folder = "FxAnalyzer\\trade";
 int Magics[];
 string Symbols[];
 datetime LastReport = 0;
@@ -126,7 +129,7 @@ void WriteReport()
 {
    string text = "account\t" + (IsDemoAccount() ? "demo" : "real") + "\t" + AccountCurrency() + "\t" +
                  Num(AccountBalance(), 2) + "\t" + Num(AccountEquity(), 2) + "\t" + IntegerToString((long)TimeGMT()) +
-                 "\t" + IntegerToString(OffsetSeconds) + "\t1.003\t" + (IsTradeAllowed() ? "1" : "0") + "\t" +
+                 "\t" + IntegerToString(OffsetSeconds) + "\t1.004\t" + (IsTradeAllowed() ? "1" : "0") + "\t" +
                  (IsConnected() ? "1" : "0") + "\n";
    text += "diag\t" + DiagBranch + "\t" + DiagFind + "\t" + DiagOpen + "\n";
    for(int i = 0; i < ArraySize(Symbols); i++)
@@ -138,7 +141,7 @@ void WriteReport()
    for(int i = OrdersHistoryTotal() - 1; i >= 0; i--)
       if(OrderSelect(i, SELECT_BY_POS, MODE_HISTORY) && AllowedMagic(OrderMagicNumber()) && OrderCloseTime() >= since)
          text += OrderLine(false);
-   if(WriteText(InpFolder + "\\report.tsv", text))
+   if(WriteText(Folder + "\\report.tsv", text))
       LastReport = TimeLocal();
 }
 
@@ -235,6 +238,31 @@ string Cancel(string &cells[], bool close)
    return "error\t" + IntegerToString(GetLastError()) + "\tclose";
 }
 
+// modify <orderId> <magic> <new stop> <issuedUtc>
+string MoveStop(string &cells[])
+{
+   if(ArraySize(cells) < 5) return "error\tbad_command\t";
+   string orderId = cells[1];
+   int magic = (int)StringToInteger(cells[2]);
+   if(!AllowedMagic(magic)) return "error\tmagic_not_allowed\t";
+   if(!FindOrder(orderId, magic, MODE_TRADES)) return "gone";
+   int ticket = OrderTicket(), type = OrderType();
+   if(type > OP_SELL) return "error\tnot_filled\t";
+   string symbol = OrderSymbol();
+   RefreshRates();
+   int digits = (int)MarketInfo(symbol, MODE_DIGITS);
+   double point = MarketInfo(symbol, MODE_POINT);
+   double bid = MarketInfo(symbol, MODE_BID), ask = MarketInfo(symbol, MODE_ASK);
+   double sl = NormalizeDouble(StringToDouble(cells[3]), digits), old = OrderStopLoss();
+   if(bid <= 0 || ask <= 0 || sl <= 0) return "error\tbad_price\t";
+   if(old > 0 && MathAbs(sl - old) < point / 2) return "ok\t" + IntegerToString(ticket); // done before (e.g. the receipt was lost)
+   if(old > 0 && (type == OP_BUY ? sl < old : sl > old)) return "error\tstop_not_tighter\t";
+   double gap = MathMax(MarketInfo(symbol, MODE_STOPLEVEL), MarketInfo(symbol, MODE_FREEZELEVEL)) * point;
+   if(type == OP_BUY ? bid - sl <= gap : sl - ask <= gap) return "error\ttoo_close_to_price\t";
+   if(OrderModify(ticket, OrderOpenPrice(), sl, OrderTakeProfit(), 0, clrNONE)) return "ok\t" + IntegerToString(ticket);
+   return "error\t" + IntegerToString(GetLastError()) + "\tmodify";
+}
+
 void SortNames(string &names[])
 {
    for(int i = 1; i < ArraySize(names); i++)
@@ -255,7 +283,7 @@ bool ProcessCommands()
    string names[];
    string name;
    ResetLastError();
-   long search = FileFindFirst(InpFolder + "\\commands\\*.txt", name, FILE_COMMON);
+   long search = FileFindFirst(Folder + "\\commands\\*.txt", name, FILE_COMMON);
    DiagFind = search == INVALID_HANDLE ? "find_failed:" + IntegerToString(GetLastError()) : "found:" + name;
    DiagOpen = "";
    if(search == INVALID_HANDLE) return false;
@@ -271,7 +299,7 @@ bool ProcessCommands()
    bool any = false;
    for(int i = 0; i < ArraySize(names) && i < 5; i++)
    {
-      string path = InpFolder + "\\commands\\" + names[i];
+      string path = Folder + "\\commands\\" + names[i];
       ResetLastError();
       int handle = FileOpen(path, FILE_READ | FILE_TXT | FILE_ANSI | FILE_COMMON | FILE_SHARE_READ);
       if(handle == INVALID_HANDLE)
@@ -290,8 +318,9 @@ bool ProcessCommands()
       else if(cells[0] == "place") answer = Place(cells);
       else if(cells[0] == "cancel") answer = Cancel(cells, false);
       else if(cells[0] == "close") answer = Cancel(cells, true);
+      else if(cells[0] == "modify") answer = MoveStop(cells);
       else answer = "error\tbad_command\t";
-      string receipt = InpFolder + "\\receipts\\" + StringSubstr(names[i], 0, StringLen(names[i]) - 4) + ".txt";
+      string receipt = Folder + "\\receipts\\" + StringSubstr(names[i], 0, StringLen(names[i]) - 4) + ".txt";
       if(WriteText(receipt, answer + "\n"))
          FileDelete(path, FILE_COMMON);
       Print("FxAiTrader: ", line, " -> ", answer);
@@ -331,21 +360,22 @@ bool WeekendSweep()
 
 int OnInit()
 {
+   if(InpFolder != "") Folder = InpFolder;
    string parts[];
-   int count = StringSplit(InpMagics, ',', parts);
+   int count = StringSplit(InpMagics == "" ? "2601,2602" : InpMagics, ',', parts);
    ArrayResize(Magics, count);
    for(int i = 0; i < count; i++)
       Magics[i] = (int)StringToInteger(parts[i]);
-   count = StringSplit(InpSymbols, ',', Symbols);
+   count = StringSplit(InpSymbols == "" ? "GOLD#,USDJPY#,GBPUSD#" : InpSymbols, ',', Symbols);
    for(int i = 0; i < count; i++)
    {
       StringTrimLeft(Symbols[i]);
       StringTrimRight(Symbols[i]);
    }
    FolderCreate("FxAnalyzer", FILE_COMMON);
-   FolderCreate(InpFolder, FILE_COMMON);
-   FolderCreate(InpFolder + "\\commands", FILE_COMMON);
-   FolderCreate(InpFolder + "\\receipts", FILE_COMMON);
+   FolderCreate(Folder, FILE_COMMON);
+   FolderCreate(Folder + "\\commands", FILE_COMMON);
+   FolderCreate(Folder + "\\receipts", FILE_COMMON);
    OffsetSeconds = FallbackOffset();
    EventSetTimer(MathMax(1, InpTimerSeconds));
    return INIT_SUCCEEDED;

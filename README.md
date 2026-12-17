@@ -1,15 +1,15 @@
 # mt4-mcp-tools
 
-MT4 の相場データ・手描きライン・練習トレードを、MCP を通して AI（Claude・Codex）に渡すための道具です。AI の注文をデモ口座に出す EA も入っています。
+Tools that pass MT4 market data, hand-drawn lines and practice trades to AIs (Claude and Codex) over MCP. An EA that places the AIs' orders on a demo account is also included.
 
-| 場所 | 内容 |
+| Where | Contents |
 |---|---|
-| `mt4-ea/` | MT4 の EA 4つ（ソース） |
-| `mcp-server/` | EA が書き出したデータの受け取り・保存と、AI に渡す MCP サーバー、Docker と Windows 用の道具 |
-| `docs/` | 初期の設計 |
+| `mt4-ea/` | Four MT4 EAs (source) |
+| `mcp-server/` | Receives and stores the data written by the EAs, the MCP server that gives it to the AIs, and tools for Docker and Windows |
+| `docs/` | The initial design (in Japanese) |
 
-AI 同士の売買・振り返り・会議を動かす側は [n8n-ai-trading](https://github.com/imokemnpi/n8n-ai-trading) にあります。
+The system that used these tools to run trading, reviews and meetings between the AIs is in [n8n-ai-trading](https://github.com/imokemnpi/n8n-ai-trading).
 
-`mcp-server/tests/` は 2026年11月の初期版のもので、今の版では一部が通りません。
+The tests in `mcp-server/tests/` date from the first version in November 2026, and some of them fail with the current one.
 
-個人の実験用で、投資の助言ではありません。設定ファイル、証明書、トークン、取引の記録は含みません。アドレスは例示用の値に置き換えてあります。
+This is a personal experiment, not investment advice. The AI prompts, configuration files, certificates, tokens and trading records are not included, so some parts (such as the image in `mcp-server/n8n/codex`) cannot be built as they are. Addresses have been replaced with example values.

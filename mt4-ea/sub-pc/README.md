@@ -1,116 +1,116 @@
 # FX Analyzer Collector v2
 
-5分ごと、相談時の更新要求、手動ボタンで差分をファイル出力するMT4用EAです。
-HTTP・AI呼び出し・売買注文は行いません。
+An MT4 EA that writes differences to files every 5 minutes, on an update request during a consultation, or when its button is pressed.
+It makes no HTTP requests, calls no AI and places no orders.
 
-## 導入
+## Installation
 
-1. ソースsrc/FxAnalyzerCollector.mq4をコンパイルするか、下記のコンパイル済みEX4を使用します。
-2. MT4の「ファイル→データフォルダを開く」からMQL4/ExpertsへEX4をコピー。
-3. 対象のチャートに設置し、SourceId/ChartKey、ブローカーUTC時差、SMA適用価格を設定。
-4. ../mcp-server/README.mdに従いファイル収集サービスを起動。
-5. EAログのFILE_COMMONパスとサービスのbridge_rootを一致させ、デモ環境で時刻・SMAを照合。
+1. Compile the source src/FxAnalyzerCollector.mq4, or use the compiled EX4 described below.
+2. In MT4, open File > Open Data Folder and copy the EX4 to MQL4/Experts.
+3. Attach it to the chart and set SourceId and ChartKey, the broker's UTC offset and the price the SMA is applied to.
+4. Start the file collection service as described in ../../mcp-server/README.md.
+5. Make the FILE_COMMON path in the EA log match the service's bridge_root, and compare times and SMA values on a demo account.
 
-WebRequestの許可リストやHTTPトークンは不要です。
-6時間足の価格は1つのEAで取得できますが、オブジェクトは設置したメインチャートのものだけを取得します。
-別のチャートに引いたラインも集める場合は、別ChartKeyのEAを設置します。
-1チャートに複数EAは置けないため、既存の売買EAを置き換えないよう設置先を選んでください。
+No WebRequest allow list or HTTP token is needed.
+One EA collects prices for six timeframes, but objects only from the main window of the chart it is attached to.
+To collect lines drawn on another chart, attach another EA there with a different ChartKey.
+A chart holds only one EA, so choose a chart where this does not replace a trading EA.
 
-## ビルド
+## Build
 
 ```powershell
 .\build.ps1 -MetaEditor 'C:\Program Files (x86)\MetaTrader 4\metaeditor.exe'
 ```
 
-エラー・警告0件でコンパイルしたものだけを出力します。
-Windowsがプロジェクトへのコピーを拒否する場合、スクリプトに表示される一時フォルダのEX4を使えます。
-今回の出力:
+Output is produced only when the source compiles with 0 errors and 0 warnings.
+If Windows refuses the copy into the project, use the EX4 in the temporary folder shown by the script.
+The output of that build:
 
 ```text
 C:\Users\<user>\AppData\Local\Temp\fx-analyzer-build-5a9dd6be938945f4a15fd4e46d494859\FxAnalyzerCollector.ex4
 ```
 
-一時ファイルが消えた場合はソースから再ビルドできます。チャートへの自動設置はしていません。
+If the temporary file is gone, build again from the source. The EA is not attached to a chart automatically.
 
-## 入力
+## Inputs
 
-| 入力 | 意味 |
+| Input | Meaning |
 |---|---|
-| InpSourceId | MT4環境の固定ID。既定mt4-local。端末ごとに別名 |
-| InpChartKey | 固定チャートID。既定chart-1。チャートごとに別名 |
-| InpBrokerUtcOffsetMinutes | ブローカー時刻－UTCの分数。必須。UTC+2なら120 |
-| InpOffsetSchedule | 夏時間などの変更履歴。下記参照 |
-| InpSmaAppliedPrice | SMA適用価格。既定PRICE_CLOSE。表示中のSMAと合わせる |
-| InpClosedBarsPerTimeframe | 初回確定足数。既定100、1〜499。形成中1本も取得 |
-| InpPollSeconds | M5切り替わり・要求ファイル確認間隔。既定2秒、1〜10 |
-| InpMaxQueuedSnapshots | 未保存通知のファイル上限。既定1000。復旧用baselineに追加1枠 |
-| InpUpDownArrowsAsTradeDirections | 上矢印=buy、下矢印=sellの規約。既定true |
+| InpSourceId | Fixed ID of the MT4 installation. Default mt4-local. Use a different name for each terminal |
+| InpChartKey | Fixed chart ID. Default chart-1. Use a different name for each chart |
+| InpBrokerUtcOffsetMinutes | Broker time minus UTC, in minutes. Required. 120 for UTC+2 |
+| InpOffsetSchedule | History of offset changes such as daylight saving time. See below |
+| InpSmaAppliedPrice | Price the SMA is applied to. Default PRICE_CLOSE. Match the SMA on your chart |
+| InpClosedBarsPerTimeframe | Number of closed bars in the first output. Default 100, from 1 to 499. The bar still forming is also collected |
+| InpPollSeconds | How often to check for a new M5 bar and for request files. Default 2 seconds, from 1 to 10 |
+| InpMaxQueuedSnapshots | Maximum number of files not yet confirmed as stored. Default 1000, plus one slot for a recovery baseline |
+| InpUpDownArrowsAsTradeDirections | Treat an up arrow as buy and a down arrow as sell. Default true |
 
-SourceId/ChartKeyは1〜40文字の英数字・ハイフン・アンダースコア。
-同じsource/chartの二重起動はファイルロックで拒否します。
+SourceId and ChartKey are 1 to 40 letters, digits, hyphens or underscores.
+A file lock prevents running the same source and chart twice.
 
-## 更新と差分
+## Updates and differences
 
-- 起動・再同期時だけ初期履歴とオブジェクト全体を出力します。
-- 通常はM5の新しい足を検知した時に、各時間足の更新分を出力します。
-- 相談時の要求ファイルを受けた時は、次のタイマーで取得します。
-- 「FX: Save snapshot」ボタンは手動での更新です。
-- オブジェクト編集そのものでは即時取得せず、次回更新時の最終状態を記録します。
+- The initial history and all objects are written only at start and on resynchronization.
+- Normally the changes in each timeframe are written when a new M5 bar is detected.
+- When a request file arrives for a consultation, data is collected on the next timer tick.
+- The "FX: Save snapshot" button updates manually.
+- Editing an object does not trigger collection. Its final state is recorded at the next update.
 
-待機中はM5開始時刻・要求・保存通知を確認し、毎回の足コピーやオブジェクト走査は行いません。
-通常取得では前回の足以降＋直近の少数の足を再比較し、変更された足だけ出力します。
-SMAは同じ足配列から計算し、履歴不足ならnull。shift=0は形成中、shift>=1は確定です。
-初回は6時間足に最低2本がそろうまで待ち、必要本数に満たない場合はhistory_complete=falseを付けます。
-5分間に作成・削除された印や途中の文章変更までは記録できません。
+While idle, the EA checks only the M5 open time, requests and storage receipts; it does not copy bars or scan objects each time.
+A normal update compares the bars since the last one plus a few recent bars, and writes only those that changed.
+The SMA is calculated from the same bar array and is null when there is not enough history. shift=0 is still forming; shift>=1 is closed.
+At first the EA waits until all six timeframes have at least 2 bars. If there are fewer bars than required, it sets history_complete=false.
+Marks created and deleted within 5 minutes, and intermediate text edits, cannot be recorded.
 
-再起動時は新しいstreamのbaselineを出し、旧outboxを消しません。
-稼働中の遅延は最大497本の新規足まで追跡します。それを超える欠損はbaseline再同期が必要です。
-再同期は最新の指定本数を復旧する処理であり、範囲外の欠損を完全に埋めるものではありません。
-通常走査より古い価格訂正もbaselineで確認します。
+After a restart the EA writes a baseline for a new stream and keeps the old outbox.
+While running, it can catch up on a delay of up to 497 new bars. A larger gap needs a new baseline.
+Resynchronization restores the configured number of recent bars; it does not completely fill gaps outside that range.
+Price corrections older than the normal scan are also checked with the baseline.
 
-矢印・水平線・トレンドラインの座標と説明欄、トレンドラインの右延長を記録します。
-インジケーターのバッファ描画やサブウィンドウの印は対象外。
-任意Wingdingsコードの矢印は方向unknownです。矢印位置は約定価格と別で、実売買の判定はしません。
-説明欄に「実売買/候補/振り返り」「判断時間足」「根拠」を普段の言葉で残せます。
+The coordinates and descriptions of arrows, horizontal lines and trend lines are recorded, and whether a trend line extends to the right.
+Indicator buffers and marks in subwindows are not covered.
+Arrows with arbitrary Wingdings codes have direction unknown. An arrow's position is not the fill price, and the EA does not judge whether a real trade took place.
+In the description you can note in everyday words whether it is a real trade, a candidate or a review, the timeframe used and the reason.
 
-## 共有ファイル
+## Shared files
 
 ```text
 Terminal/Common/Files/FxAnalyzer/<SourceId>/<ChartKey>/
   sequence.bin
   instance.lock
-  requests/       サービス→EA
-  outbox/         EA→サービス。書き終わった.jsonだけ公開
-  receipts/       DB保存後の通知
-  rejected/       検証に失敗したデータ
+  requests/       service -> EA
+  outbox/         EA -> service. Only finished .json files are visible
+  receipts/       notices after storing in the database
+  rejected/       data that failed validation
 ```
 
-EAはファイル保存まで行い、サービスやAIの応答を待ちません。
-保存通知を受け取ったイベントだけoutboxから削除します。
-キュー上限やディスク不足では取得を保留し、Expertsログに記録します。
-sequence.binを消すとIDが再利用されるため、継続運用中は削除しないでください。
-全面リセット時はSourceIdを新しくします。
+The EA only saves files; it does not wait for the service or an AI to respond.
+Only events with a storage receipt are deleted from the outbox.
+When the queue is full or the disk runs out of space, collection is held back and this is written to the Experts log.
+Deleting sequence.bin causes IDs to be reused, so do not delete it while the EA is in use.
+For a full reset, use a new SourceId.
 
-## 時差と夏時間
+## UTC offset and daylight saving time
 
-PC時計を合わせ、ブローカーの時差を明示設定します。推測はしません。
-夏時間がある場合、取得する足・オブジェクトまで含む履歴を指定します。
+Keep the PC clock accurate and set the broker's offset explicitly. It is never guessed.
+If the broker uses daylight saving time, give a history that covers all the bars and objects collected.
 
 ```text
 InpBrokerUtcOffsetMinutes = 120
 InpOffsetSchedule = 2026.03.29 01:00=180;2026.10.25 01:00=120
 ```
 
-これは架空の説明例です。日時はUTC、古い順、最大32件。
-最初の変更より前にはInpBrokerUtcOffsetMinutesを、それ以降には指定した新しい時差を使います。
-週足100本なら約2年の時差履歴が必要です。曖昧な時刻は推測せず取得を保留します。
-captured_atは観測時刻、矢印の時刻は描画座標であり、後付けの印を過去の観測として扱いません。
+This is a made-up example. Times are in UTC, oldest first, 32 entries at most.
+InpBrokerUtcOffsetMinutes applies before the first change, and each listed offset applies from its time on.
+100 weekly bars need about 2 years of offset history. An ambiguous time is not guessed; collection is held back.
+captured_at is when the data was observed. An arrow's time is its drawing coordinate, so a mark added later is not treated as a past observation.
 
-## 移行・確認
+## Migration and testing
 
-v1の個別MQL4/Filesにあるキューは新しい共通領域へ自動移動しません。
-先に旧EAを止め、mcp-serverの移行コマンドでv1キューを保存してください。原本は保持されます。
+The v1 queue in MT4's own MQL4/Files does not move to the new common folder automatically.
+Stop the old EA first, then save the v1 queue with the migration command of mcp-server. The originals are kept.
 
-コンパイル・模擬EAを使ったファイル/MCP連携は確認済みです。
-実際のMT4での説明文・UTC時差・SMA照合、再起動、CPU使用率・保存量の測定はこれからです。
-ストラテジーテスターでの起動は拒否し、実チャートのデモ環境で確認する前提です。
+Compilation, and the file and MCP link with a simulated EA, have been verified.
+Checking descriptions, the UTC offset and the SMA in a real MT4, restarting, and measuring CPU use and storage size are still to be done.
+The EA refuses to start in the Strategy Tester; it is meant to be checked on a live chart of a demo account.

@@ -1,13 +1,13 @@
-# MT4 の EA
+# MT4 EAs
 
-| フォルダ | EA | 役目 |
+| Folder | EA | Role |
 |---|---|---|
-| `ai-trader/` | FxAiTrader | AI の注文を MT4 の**デモ口座**に出し、結果を返す。持っているポジションの損切りを、損失が減る方向にだけ動かす |
-| `sub-pc/` | FxAnalyzerCollector | 相場データをファイルに書き出し、方向パネルを表示する（`sub-pc/README.md` は初期の v2 の説明） |
-| `main-pc/` | FxAnalyzerDrawings | 別の PC の MT4 から手描きラインを送り、Claude の方向パネルを表示する |
-| `practice/` | FxAnalyzerPractice | 練習用のトレードと記録 |
+| `ai-trader/` | FxAiTrader | Places the AIs' orders on an MT4 **demo account** and returns the results. Moves the stop of an open position, only in the direction that reduces the loss |
+| `sub-pc/` | FxAnalyzerCollector | Writes market data to files and shows the direction panel (`sub-pc/README.md` describes the early v2) |
+| `main-pc/` | FxAnalyzerDrawings | Sends hand-drawn lines from MT4 on another PC and shows Claude's direction panel |
+| `practice/` | FxAnalyzerPractice | Practice trades and their records |
 
-ソースだけを置いている。MetaEditor で各 `src/` の .mq4 をコンパイルして使う。
-`main-pc/` と `practice/` の接続先アドレスは例示用の値なので、自分の環境に合わせる。証明書とトークンは含まない。
+Only the source is included. Compile the .mq4 file in each `src/` with MetaEditor.
+The server addresses in `main-pc/` and `practice/` are example values; change them to match your own setup. Certificates and tokens are not included.
 
-**FxAiTrader は実際に注文を出す EA です。** デモ口座での実験用で、使う場合は自己責任でお願いします。
+**FxAiTrader really places orders.** It is meant for experiments on a demo account. Use it at your own risk.

@@ -1,6 +1,6 @@
 #property strict
-#property version "1.305"
-#property description "Saves local chart drawings, sends them to the Sub PC and shows Claude's direction panel."
+#property version "1.306"
+#property description "Saves local chart drawings, sends them to the Sub PC and shows Claude's direction panel and the Sub PC's trades."
 
 #include "FxDrawingTypes.mqh"
 
@@ -28,6 +28,12 @@ input string InpForecastArrowFont = "Segoe UI Semibold";
 input int InpForecastArrowSize = 8;
 input FxForecastTimeframe InpForecastRight = ForecastH4; // Right column, fixed (the left one follows the chart)
 input int InpForecastTransparency = 0; // Panel background: 0 = opaque ... 100 = fully see-through (arrows stay solid)
+input bool InpShowTrades = true; // Show the Sub PC's trades on this chart (display only)
+input bool InpShowClosedTrades = true; // Also the trades closed this week
+input int InpTradePollSeconds = 30; // How often to fetch them (15 or more)
+input color InpTradeEntryColor = clrGold;
+input color InpTradeWinColor = clrLimeGreen; // Target line, and closed with a gain
+input color InpTradeLossColor = clrTomato; // Stop line, and closed with a loss
 
 string IgnorePrefixes[];
 datetime TransitionUtc[];
@@ -47,16 +53,17 @@ ulong LastSavedAt = 0, LastCandidateAt = 0;
 const int NetTimeoutMs = 2500;
 const uint NetQuietAfterInitMs = 8000;
 const ulong NetQuietAfterSaveUs = 4000000; // no call while the saved notice shows or right after a save
-string LanToken = "", ForecastPath;
+string LanToken = "", ForecastPath, TradesPath;
 string PendingPush = "";          // newest snapshot saved locally but not yet accepted by the Sub PC
 string PendingCapturedAt = "";    // its captured_at, written to <ChartKey>.json.pushed once accepted
 bool SlowLogged = false;
-uint InitAt = 0, NextNetAt = 0, NextForecastAt = 0;
+uint InitAt = 0, NextNetAt = 0, NextForecastAt = 0, NextTradesAt = 0;
 int NetFailures = 0;
 bool NetErrorLogged = false;
 
 #include "FxDrawingCommon.mqh"
 #include "FxForecastPanel.mqh"
+#include "FxTradeLines.mqh"
 
 string Timeframe()
 {
@@ -106,7 +113,7 @@ bool ReadDrawings(string &out, int &count)
    {
       string name = ObjectName(0, i, 0, -1);
       if(name == "") return false;
-      if(StringFind(name, FX_MIRROR_PREFIX) == 0 || IsIgnored(name)) continue;
+      if(StringFind(name, FX_MIRROR_PREFIX) == 0 || StringFind(name, FxTradePrefix) == 0 || IsIgnored(name)) continue;
       int kind = (int)ObjectGetInteger(0, name, OBJPROP_TYPE);
       if(kind != OBJ_HLINE && kind != OBJ_TREND && FxArrowName(kind) == "") continue;
       if(count >= 500) return false;
@@ -443,14 +450,14 @@ bool PushDrawings()
    return false;
 }
 
-bool WriteForecast(const string row)
+bool WriteRows(const string path, const string row)
 {
-   string temp = ForecastPath + ".part";
+   string temp = path + ".part";
    int handle = FileOpen(temp, FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON, 0, CP_UTF8);
    if(handle == INVALID_HANDLE) return false;
    FileWriteString(handle, row);
    FileClose(handle);
-   return FileMove(temp, FILE_COMMON, ForecastPath, FILE_COMMON | FILE_REWRITE);
+   return FileMove(temp, FILE_COMMON, path, FILE_COMMON | FILE_REWRITE);
 }
 
 bool PullForecast()
@@ -463,7 +470,23 @@ bool PullForecast()
    StringTrimRight(reply);
    StringReplace(reply, "\r", "");
    StringReplace(reply, "\n", "\r\n");
-   if(StringLen(reply) > 0 && StringLen(reply) <= 2048) WriteForecast(reply);
+   if(StringLen(reply) > 0 && StringLen(reply) <= 2048) WriteRows(ForecastPath, reply);
+   return true;
+}
+
+bool PullTrades()
+{
+   string reply;
+   int status = SubPcRequest("GET", "/ea/trades?symbol=" + UrlEncode(Symbol()), "", reply);
+   NextTradesAt = GetTickCount() + (uint)MathMax(15, InpTradePollSeconds) * 1000;
+   if(status == 404)
+   {
+      NextTradesAt = GetTickCount() + 600000; // an older Sub PC without trades; the rest still works
+      return true;
+   }
+   if(status == 204) return true; // No report on the Sub PC now; the last one stays, marked as old.
+   if(status != 200) return false;
+   if(StringLen(reply) <= 16384 && StringFind(reply, "trades\t1\t") == 0) WriteRows(TradesPath, reply);
    return true;
 }
 
@@ -476,7 +499,8 @@ void NetworkTick()
    // up, when the user is most likely to switch, and send once the drawing has settled.
    if(NoticeOwned || (LastSavedAt > 0 && GetMicrosecondCount() - LastSavedAt < NetQuietAfterSaveUs)) return;
    if(PendingPush != "") { NetResult(PushDrawings()); return; }
-   if((int)(now - NextForecastAt) >= 0) NetResult(PullForecast());
+   if((int)(now - NextForecastAt) >= 0) { NetResult(PullForecast()); return; }
+   if(InpShowTrades && (int)(now - NextTradesAt) >= 0) NetResult(PullTrades());
 }
 
 // ---------------------------------------------------------------- lifecycle
@@ -485,18 +509,20 @@ int OnInit()
 {
    uint initStarted = GetTickCount();
    if(IsTesting() || !SafeKey(InpChartKey) || Timeframe() == "" ||
-      InpDrawingWaitSeconds < 0 || InpForecastPollSeconds < 0 || InpForecastTransparency < 0 || InpForecastTransparency > 100 ||
+      InpDrawingWaitSeconds < 0 || InpForecastPollSeconds < 0 || InpTradePollSeconds < 0 || InpForecastTransparency < 0 || InpForecastTransparency > 100 ||
       InpBrokerUtcOffsetMinutes < -840 || InpBrokerUtcOffsetMinutes > 840 || !LoadOffsetSchedule())
       return INIT_PARAMETERS_INCORRECT;
    LoadIgnorePrefixes();
    SnapshotPath = "MT4-tmp\\" + InpChartKey + ".json";
    ForecastPath = "MT4-tmp\\" + InpChartKey + ".forecast.tsv";
+   TradesPath = "MT4-tmp\\" + InpChartKey + ".trades.tsv";
    LockHandle = FileOpen(SnapshotPath + ".lock", FILE_WRITE | FILE_BIN | FILE_COMMON);
    if(LockHandle == INVALID_HANDLE) return INIT_FAILED;
    if(!EventSetTimer(2)) { FileClose(LockHandle); LockHandle = INVALID_HANDLE; return INIT_FAILED; }
    InitAt = GetTickCount();
    NextNetAt = InitAt;
    NextForecastAt = InitAt;
+   NextTradesAt = InitAt;
    LanToken = InpSubPcUrl == "" ? "" : ReadToken();
    if(InpSubPcUrl != "" && LanToken == "")
       Print("FX drawings: no LAN token in common Files\\", InpTokenFile, "; Sub PC sync is off, local saving continues.");
@@ -532,6 +558,7 @@ void OnTimer()
    }
    if(drawn || noticeExpired) ChartRedraw();
    FxUpdateForecast(ForecastPath);
+   FxUpdateTrades(TradesPath);
    // Give the chart time to redraw before scanning it, and coalesce successive edits.
    ulong nowUs = GetMicrosecondCount();
    if(drawn || (SaveAfterCandidate && nowUs - LastCandidateAt < waitUs)) return;
@@ -559,7 +586,11 @@ void OnDeinit(const int reason)
    if(LockHandle != INVALID_HANDLE) { FileClose(LockHandle); LockHandle = INVALID_HANDLE; }
    // A timeframe switch reinitialises the EA on the same chart: keep the panel so the switch stays
    // light. Remove it only when the EA really leaves the chart.
-   if(reason != REASON_CHARTCHANGE) FxClearForecast();
+   if(reason != REASON_CHARTCHANGE)
+   {
+      FxClearForecast();
+      FxClearTrades();
+   }
    uint took = GetTickCount() - started;
    if(took >= 300) Print("FX drawings: closing for a ", reason == REASON_CHARTCHANGE ? "timeframe switch" : "reload", " took ", took, " ms.");
 }

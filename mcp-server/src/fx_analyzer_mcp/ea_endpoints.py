@@ -2,10 +2,13 @@
 
 POST /ea/drawings           body = the EA's drawing snapshot JSON (same as MT4-tmp/<ChartKey>.json)
 GET  /ea/forecast?symbol=X  latest AI direction row, in the forecast.tsv format the EA panel reads
+GET  /ea/trades?symbol=X    this PC's open trades and the ones closed this week, for the EA to draw
 POST /ea/practice           one finished practice trade (practice EA); relayed to the workflow API
 """
 import http.client
 import json
+import math
+from datetime import datetime, timedelta, timezone
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse, Response
@@ -47,6 +50,55 @@ def read_forecast(symbol: str) -> str | None:
     return row if row.split("\t")[:2] == ["2", symbol] else None
 
 
+JST = timezone(timedelta(hours=9))
+MAX_TRADES = 60
+
+
+def week_start(now: datetime) -> int:
+    """Monday 0:00 in Japan, the week the result pages use (at the weekend: the week just ended)."""
+    day = now.astimezone(JST).replace(hour=0, minute=0, second=0, microsecond=0)
+    return int((day - timedelta(days=day.weekday())).timestamp())
+
+
+def trade_rows(report: str, symbol: str, since: int) -> str | None:
+    """The trading EA's report as the rows the drawing EA reads; None if the report is not usable.
+
+    trades 1 <symbol> <report time UTC> <currency>
+    <ticket> live|closed buy|sell <lots> <open> <sl> <tp> <open UTC> <close UTC> <close> <result> <who>
+    """
+    lines = [line.split("\t") for line in report.splitlines()]
+    if not lines or lines[0][0] != "account" or len(lines[0]) < 6 or not lines[0][5].isdigit():
+        return None
+    found = []
+    for cell in lines[1:]:
+        # Only market positions: pending and cancelled orders have types 2 to 5.
+        if cell[0] != "order" or len(cell) != 17 or cell[6] != symbol or cell[5] not in ("0", "1"):
+            continue
+        live = cell[1] == "live"
+        try:
+            opened, closed = int(cell[11]), int(cell[12])
+            numbers = [float(cell[i]) for i in (7, 8, 9, 10, 13, 14, 15, 16)]
+        except ValueError:
+            continue
+        if not all(map(math.isfinite, numbers)) or numbers[1] <= 0 or opened <= 0 or (not live and closed < max(since, opened)):
+            continue
+        who = "muse" if cell[4].startswith("zj-") else "claude" if cell[3] == "2601" else "chatgpt"
+        found.append((not live, -(opened if live else closed), [
+            cell[2], "live" if live else "closed", "buy" if cell[5] == "0" else "sell", cell[7], cell[8], cell[9], cell[10],
+            str(opened), str(0 if live else closed), cell[13], f"{sum(numbers[5:]):.2f}", who]))
+    found.sort(key=lambda item: item[:2])
+    rows = [["trades", "1", symbol, lines[0][5], lines[0][2]]] + [row for _, _, row in found[:MAX_TRADES]]
+    return "".join("\t".join(row) + "\n" for row in rows)
+
+
+def read_trades(symbol: str) -> str | None:
+    try:
+        report = (load_config().bridge_root / "trade" / "report.tsv").read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        return None
+    return trade_rows(report, symbol, week_start(datetime.now(timezone.utc)))
+
+
 async def drawings(request: Request):
     body = await request.body()
     if len(body) > MAX_DRAWING_BYTES:
@@ -66,6 +118,16 @@ async def forecast(request: Request):
     if row is None:
         return Response(status_code=204)
     return PlainTextResponse(row + "\n")
+
+
+async def trades(request: Request):
+    symbol = request.query_params.get("symbol", "")
+    if not symbol or len(symbol) > 40:
+        return JSONResponse({"error": "symbol required"}, status_code=400)
+    rows = await run_in_threadpool(read_trades, symbol)
+    if rows is None:
+        return Response(status_code=204)
+    return PlainTextResponse(rows)
 
 
 def relay_practice(body: bytes) -> tuple[int, bytes]:
@@ -93,6 +155,7 @@ async def practice(request: Request):
 router = Router(routes=[
     Route("/ea/drawings", drawings, methods=["POST"]),
     Route("/ea/forecast", forecast, methods=["GET"]),
+    Route("/ea/trades", trades, methods=["GET"]),
     Route("/ea/practice", practice, methods=["POST"]),
 ])
 
